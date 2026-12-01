@@ -480,6 +480,9 @@
   .shortlist-item-row > .expand-toggle { margin-top: 1px; }
   .shortlist-label { flex: 1; font-size: calc(13.5px * var(--fs, 1)); color: var(--text); line-height: 1.4; min-width: 0; word-wrap: break-word; overflow-wrap: anywhere; cursor: text; outline: none; border-radius: 4px; padding: 1px 4px; transition: background 0.1s; }
   .shortlist-label:focus { background: var(--surface2); }
+  .task-label-wrap > .shortlist-label { flex: 0 1 auto; }
+  /* Shortlist rows keep 15px on the right (see .shortlist-item-row); match it so notes and tags end with the row. */
+  .shortlist-item > .task-note-area, .shortlist-item > .task-meta { padding-right: 15px; }
   .shortlist-label[data-done="true"] { color: var(--text3); text-decoration: line-through; }
   /* Star inside shortlist items is already the "starred" state — clicking it
      removes the item from the shortlist. Full opacity by default (no need
@@ -916,7 +919,7 @@
   <button class="settings-item" onclick="closeSettingsMenu(); document.getElementById('import-input').click()" title="Import data from a backup file"><span data-icon="upload" data-icon-size="14"></span> Import data</button>
   <div class="settings-sep"></div>
   <!-- Keep in step with CACHE_NAME in sw.js on every deploy (HANDOFF.md). -->
-  <div class="app-version" title="App version">v104</div>
+  <div class="app-version" title="App version">v105</div>
 </div>
 
 <div id="kb-bar" role="toolbar" aria-label="Task actions">
@@ -2274,6 +2277,38 @@ function addShortlistTask() {
   }, 30);
 }
 
+// Enter in a shortlist row: a new task right after it at the same level of the
+// week's task tree. A top-level shortlist row's new sibling is starred and placed
+// right after it in the shortlist's own order; a nested row's new sibling shows up
+// under the same (already starred, expanded) parent without needing its own star.
+function addShortlistSibling(id, isRoot) {
+  const w = currentWeek(); if (!w) return;
+  const info = findListContaining(w.tasks, id);
+  if (!info) return;
+  const t = newTask('');
+  info.list.splice(info.index + 1, 0, t);
+  const sibParent = findParent(w.tasks, id);
+  if (sibParent) syncDoneFrom(w.tasks, sibParent.id); // new unchecked sibling unchecks a checked parent
+  if (isRoot) {
+    t.shortlisted = true;
+    if (!w.shortlistOrder) w.shortlistOrder = [];
+    const at = w.shortlistOrder.indexOf(id);
+    if (at === -1) w.shortlistOrder.push(t.id);
+    else w.shortlistOrder.splice(at + 1, 0, t.id);
+  }
+  save();
+  renderChecklist();
+  updateProgress();
+  // Focus in the same keypress so a phone keyboard stays open (as in addSiblingTask).
+  const focusNew = () => {
+    const el = document.querySelector(`.shortlist-item[data-id="${t.id}"] .shortlist-label`);
+    if (!el) return false;
+    el.focus(); selectAll(el);
+    return true;
+  };
+  if (!focusNew()) setTimeout(focusNew, 30);
+}
+
 function addChildTask(parentId) {
   const w = currentWeek(); if (!w) return;
   const parent = findTask(w.tasks, parentId);
@@ -2388,7 +2423,7 @@ function updateLabel(id, value, isBlur) {
 // handlers deal with it; only bare-wrapper clicks route to the label focus.
 function wrapClickToFocus(event, wrap) {
   if (event.target !== wrap) return;
-  const label = wrap.querySelector('.task-label');
+  const label = wrap.querySelector('.task-label, .shortlist-label');
   if (label) {
     label.focus();
     // Place caret at end so typing continues after existing text
@@ -2549,6 +2584,7 @@ function showMoveToast(text) {
   const vv = window.visualViewport;
   const BAR_H = 52;
   let taskId = null;
+  let inShort = false;       // the focused label is a Today's Shortlist row (structure follows that view)
   let hideTimer = null;
   let kbWasOpen = false;     // the on-screen keyboard has been seen up since this label got focus
   let kbCloseTimer = null;
@@ -2571,6 +2607,11 @@ function showMoveToast(text) {
   function updateButtons() {
     const w = currentWeek();
     if (!w || !taskId) return;
+    if (inShort) {
+      document.getElementById('kb-indent').disabled = !canShortlistIndent(taskId);
+      document.getElementById('kb-outdent').disabled = !canShortlistOutdent(taskId);
+      return;
+    }
     const info = findListContaining(w.tasks, taskId);
     document.getElementById('kb-indent').disabled = !info || info.index === 0;
     document.getElementById('kb-outdent').disabled = !findParent(w.tasks, taskId);
@@ -2623,12 +2664,53 @@ function showMoveToast(text) {
     left = Math.max(6, Math.min(left, barW - w - 6));
     confirmBox.style.left = left + 'px';
   }
+  // ---- Where the tapped task ends up when the keyboard opens (modelled on Google Keep) ----
+  // Inside the visible area: stays exactly where it was. Hidden behind the keyboard: moves up
+  // to sit just above the keyboard bar. Partly off the top: moves down to the top edge.
+  // The browser's own "scroll the field into view" jump is undone first.
+  const contentEl = document.getElementById('content');
+  let settleEl = null, settleUntil = 0, settleScroll = { win: 0, box: 0 }, settleTimers = [];
+  let settleUsesBox = false;
+  function beginSettle(el) {
+    settleEl = el;
+    settleUntil = Date.now() + 1000;
+    settleScroll = { win: window.scrollY, box: contentEl ? contentEl.scrollTop : 0 };
+    settleUsesBox = !!(contentEl && contentEl.scrollHeight > contentEl.clientHeight + 1);
+    settleTimers.forEach(clearTimeout);
+    settleTimers = [0, 80, 200, 400, 650, 900].map(ms => setTimeout(settle, ms));
+  }
+  function settle() {
+    const el = settleEl;
+    if (!el || Date.now() > settleUntil || document.activeElement !== el || !bar.classList.contains('show')) return;
+    // Work out where the field was before the browser's own jump, then go straight to the
+    // right final position in one step (no undo-then-redo, so no flicker and no scroll loop).
+    const winNow = window.scrollY, boxNow = contentEl ? contentEl.scrollTop : 0;
+    const jump = (winNow - settleScroll.win) + (boxNow - settleScroll.box);
+    const r = el.getBoundingClientRect();
+    const rTop = r.top + jump, rBottom = r.bottom + jump;
+    const top = (vv ? vv.offsetTop : 0) + (settleUsesBox ? Math.max(0, contentEl.getBoundingClientRect().top) : 0) + 8;
+    const bottom = (vv ? vv.offsetTop + vv.height : window.innerHeight) - BAR_H - 12;
+    let d = 0;
+    if (rBottom > bottom) d = Math.min(rBottom - bottom, rTop - top);
+    else if (rTop < top) d = rTop - top;
+    const wantWin = settleScroll.win + (settleUsesBox ? 0 : d);
+    const wantBox = settleScroll.box + (settleUsesBox ? d : 0);
+    if (Math.abs(window.scrollY - wantWin) >= 1) window.scrollTo(0, wantWin);
+    if (contentEl && Math.abs(contentEl.scrollTop - wantBox) >= 1) contentEl.scrollTop = wantBox;
+  }
+  // The browser's jump fires a scroll event before the next frame is drawn; correcting it
+  // right there means the jumped layout is never shown.
+  document.addEventListener('scroll', () => { if (settleEl && Date.now() <= settleUntil) settle(); }, true);
+  // Any touch from the user ends the settling, so it never fights a manual scroll.
+  document.addEventListener('touchstart', () => { settleEl = null; }, { passive: true });
+
   function show(el) {
     clearTimeout(hideTimer);
     const item = el.closest('.task-item, .shortlist-item');
     if (!item) return;
     if (item.dataset.id !== taskId) closeConfirm();
     taskId = item.dataset.id;
+    inShort = item.classList.contains('shortlist-item');
     bar.classList.add('show');
     document.body.classList.add('kb-open');
     updateMoveButton();
@@ -2639,8 +2721,19 @@ function showMoveToast(text) {
   // Android Back (or the keyboard's own dismiss arrow) closes the on-screen keyboard but
   // leaves the label focused, so the bar and the highlighted task would linger. Treat the
   // keyboard going away as "done editing": release focus, which hides the bar too.
+  // How much of the screen the keyboard covers. It is measured against the page height seen
+  // while the keyboard was closed, so it works whether the keyboard floats over the page
+  // (Chrome) or shrinks the whole window (Android app).
+  let baseW = window.innerWidth, baseH = window.innerHeight;
+  function refreshBase() {
+    if (window.innerWidth !== baseW) { baseW = window.innerWidth; baseH = window.innerHeight; }
+    else if (!kbWasOpen) baseH = Math.max(baseH, window.innerHeight);
+  }
   function keyboardLift() {
-    return vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    if (!vv) return 0;
+    const overlay = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    const covered = Math.max(0, baseH - vv.height - vv.offsetTop);
+    return Math.max(overlay, covered);
   }
   function watchKeyboardClose() {
     if (!vv || !bar.classList.contains('show')) return;
@@ -2663,13 +2756,14 @@ function showMoveToast(text) {
     bar.classList.remove('show');
     document.body.classList.remove('kb-open');
     bar.style.transform = '';
+    settleEl = null;
     taskId = null;
   }
 
   document.addEventListener('focusin', (e) => {
     if (!mq.matches) return;
     const el = e.target;
-    if (isLabel(el) && el.closest('.task-item, .shortlist-item')) show(el);
+    if (isLabel(el) && el.closest('.task-item, .shortlist-item')) { beginSettle(el); show(el); }
   });
   document.addEventListener('focusout', () => {
     clearTimeout(hideTimer);
@@ -2680,9 +2774,11 @@ function showMoveToast(text) {
   document.addEventListener('input', () => { if (bar.classList.contains('show')) keepVisible(); });
   document.addEventListener('selectionchange', () => { if (bar.classList.contains('show')) keepVisible(); });
   if (vv) {
-    vv.addEventListener('resize', () => { position(); keepVisible(); watchKeyboardClose(); });
+    vv.addEventListener('resize', () => { refreshBase(); position(); settle(); keepVisible(); watchKeyboardClose(); });
     vv.addEventListener('scroll', position);
   }
+  // In the Android app the whole window resizes with the keyboard, so listen for that too.
+  window.addEventListener('resize', () => { refreshBase(); position(); settle(); keepVisible(); watchKeyboardClose(); });
   // Taps on the bar must not steal focus from the label (that would close the keyboard).
   const keepFocus = (e) => e.preventDefault();
   bar.addEventListener('pointerdown', keepFocus);
@@ -2691,9 +2787,9 @@ function showMoveToast(text) {
   window.kbBarAction = function (action, ev, arg) {
     const id = taskId;
     if (!id) return;
-    if (action === 'indent') indentTask(id, true);
-    else if (action === 'outdent') unindentTask(id, true);
-    else if (action === 'note') toggleNote(id);
+    if (action === 'indent') { if (inShort) shortlistIndent(id, true); else indentTask(id, true); }
+    else if (action === 'outdent') { if (inShort) shortlistOutdent(id, true); else unindentTask(id, true); }
+    else if (action === 'note') toggleNote(id, inShort);
     else if (action === 'tag') openTagModal(id);
     else if (action === 'due') setDue(id, ev);
     else if (action === 'delete') {
@@ -2744,8 +2840,13 @@ function updateNote(id, value, isBlur) {
   // Show/hide the "Has a note" pencil indicator next to the title. This
   // runs on every input, so emptying the note (or typing the first char
   // into an empty note) updates the indicator without a full re-render.
-  const wrap = document.querySelector(`.task-item[data-id="${id}"] .task-label-wrap`);
-  if (wrap) {
+  // Both views: the main list's row and this task's row in Today's Shortlist.
+  const wraps = [
+    [document.querySelector(`.task-item[data-id="${id}"] .task-label-wrap`), false],
+    [document.querySelector(`.shortlist-item[data-id="${id}"] > .shortlist-item-row .task-label-wrap`), true],
+  ];
+  wraps.forEach(([wrap, inShort]) => {
+    if (!wrap) return;
     const existing = wrap.querySelector('.note-indicator');
     const shouldShow = value && value.trim() !== '';
     if (shouldShow && !existing) {
@@ -2753,22 +2854,24 @@ function updateNote(id, value, isBlur) {
       span.className = 'note-indicator';
       span.title = 'Has a note (click to toggle)';
       span.innerHTML = icon('pencil', 13);
-      span.onclick = (e) => { e.stopPropagation(); toggleNote(id); };
+      span.onclick = (e) => { e.stopPropagation(); toggleNote(id, inShort); };
       wrap.appendChild(span);
     } else if (!shouldShow && existing) {
       existing.remove();
     }
-  }
+  });
   // On blur, re-linkify the note's DOM in place: any URLs the user typed
   // become clickable <a> tags. Skip if still focused (would clobber the
   // caret). Also normalize empty content so :empty::before placeholder
   // reliably shows — contenteditable often leaves stray <br> after all
   // text is deleted, which prevents the :empty selector from matching.
+  // This also copies the finished note into the other view (main list / shortlist).
   if (isBlur) {
-    const noteEl = document.querySelector(`[data-id="${id}"] .task-note`);
-    if (noteEl && !noteEl.matches(':focus')) {
-      noteEl.innerHTML = value && value.trim() ? linkify(value) : '';
-    }
+    [noteElFor(id, false), noteElFor(id, true)].forEach(noteEl => {
+      if (noteEl && !noteEl.matches(':focus')) {
+        noteEl.innerHTML = value && value.trim() ? linkify(value) : '';
+      }
+    });
   }
 }
 
@@ -2777,7 +2880,18 @@ function autoResizeNote(el) {
   el.style.height = el.scrollHeight + 'px';
 }
 
-function toggleNote(id) {
+// A task's note editor in one view: the main list's row, or (inShortlist) its row in
+// Today's Shortlist. Shortlist rows hold their subtasks inside them, hence the '>'.
+function noteElFor(id, inShortlist) {
+  return inShortlist
+    ? document.querySelector(`.shortlist-item[data-id="${id}"] > .task-note-area .task-note`)
+    : document.querySelector(`.task-item[data-id="${id}"] .task-note`);
+}
+
+// inShortlist: opened from the task's shortlist row, so the cursor goes to the note
+// there rather than to the main list's copy (which may be far down, or hidden inside
+// a collapsed parent). The open/closed state itself is shared by both views.
+function toggleNote(id, inShortlist) {
   const w = currentWeek(); if (!w) return;
   const t = findTask(w.tasks, id);
   if (!t) return;
@@ -2791,7 +2905,7 @@ function toggleNote(id) {
   // end of any existing content so the user can start typing straight away.
   if (t.noteOpen) {
     setTimeout(() => {
-      const noteEl = document.querySelector(`[data-id="${id}"] .task-note`);
+      const noteEl = noteElFor(id, !!inShortlist);
       if (!noteEl) return;
       noteEl.focus();
       const range = document.createRange();
@@ -2805,22 +2919,126 @@ function toggleNote(id) {
 }
 
 // Shortlist labels are contenteditable so they can be edited in place;
-// updateLabel is wired via onblur/oninput and mirrors edits to the main
-// list. This just handles keys that should commit the edit: Enter and
-// Escape both blur the field. Structural keys (Tab, arrows) are left as
-// browser defaults inside the shortlist — reordering happens via drag. Tab /
-// Shift+Tab indent and outdent the task in the shared tree, same as the main list.
+// updateLabel is wired via onblur/oninput and mirrors edits to the main list.
+// Keys behave like the main list's (handleTaskKeydown), but structure is judged
+// by what the shortlist shows: Enter adds the next task here, Tab / Shift+Tab
+// indent and outdent relative to the rows you can see, and Up/Down move between
+// shortlist rows. Escape leaves the field.
 function handleShortlistLabelKeydown(e, id) {
-  if (e.key === 'Enter' || e.key === 'Escape') {
+  if (!id) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const label = e.target.textContent.trim();
+    // Same as the main list: Enter on an empty subtask outdents it instead of adding
+    // another empty row. At the top level it still adds a new task.
+    if (!label && !isShortlistRoot(id)) { shortlistOutdent(id, true); return; }
+    updateLabel(id, label);
+    addShortlistSibling(id, isShortlistRoot(id));
+  } else if (e.key === 'Escape') {
     e.preventDefault();
     e.target.blur();
-  } else if (e.key === 'Tab' && id) {
-    // Same as the main list: Tab indents, Shift+Tab outdents. This restructures the
-    // shared task tree (the shortlist is just a filtered view of it).
+  } else if (e.key === 'Tab') {
     e.preventDefault();
-    if (e.shiftKey) unindentTask(id);
-    else indentTask(id);
+    if (e.shiftKey) shortlistOutdent(id);
+    else shortlistIndent(id);
+  } else if (e.key === 'ArrowUp') {
+    if (isCaretOnFirstLine(e.target)) { e.preventDefault(); focusAdjacentShortlistLabel(id, -1); }
+  } else if (e.key === 'ArrowDown') {
+    if (isCaretOnLastLine(e.target)) { e.preventDefault(); focusAdjacentShortlistLabel(id, 1); }
   }
+}
+
+// ─── SHORTLIST STRUCTURE (indent / outdent as the shortlist shows it) ─────────
+function shortlistLi(id) { return document.querySelector(`.shortlist-item[data-id="${id}"]`); }
+// A top-level shortlist row (as opposed to one shown nested under a starred parent).
+function isShortlistRoot(id) {
+  const li = shortlistLi(id);
+  return !!(li && li.parentElement && li.parentElement.id === 'shortlist-items');
+}
+function hasStarredAncestor(w, id) {
+  let p = findParent(w.tasks, id);
+  while (p) { if (p.shortlisted) return true; p = findParent(w.tasks, p.id); }
+  return false;
+}
+// The top-level shortlist row a (possibly nested) shortlist row sits under.
+function shortlistRootIdOf(id) {
+  let li = shortlistLi(id);
+  while (li && li.parentElement && li.parentElement.id !== 'shortlist-items') li = li.parentElement.closest('.shortlist-item');
+  return li ? li.dataset.id : null;
+}
+// Whether Indent / Outdent would do anything for this shortlist row (drives the phone's action bar).
+function canShortlistIndent(id) {
+  const li = shortlistLi(id); if (!li) return false;
+  if (isShortlistRoot(id)) return !!li.previousElementSibling;
+  const w = currentWeek(); const info = w && findListContaining(w.tasks, id);
+  return !!(info && info.index > 0);
+}
+function canShortlistOutdent(id) { return !!shortlistLi(id) && !isShortlistRoot(id); }
+
+// Tab in the shortlist. A top-level row goes under the shortlist row right above it
+// (what you see), not under whatever sits above it in the main list. A nested row's
+// visible siblings are exactly its siblings in the task tree, so the normal indent applies.
+function shortlistIndent(id, syncFocus) {
+  const w = currentWeek(); if (!w) return;
+  if (!isShortlistRoot(id)) { indentTask(id, syncFocus); return; }
+  const prevLi = shortlistLi(id).previousElementSibling;
+  if (!prevLi) return;
+  const caret = captureLabelCaret(id);
+  if (!nestTaskUnder(w, id, prevLi.dataset.id)) return;
+  save();
+  renderChecklist();
+  updateProgress();
+  const refocus = () => { const el = labelElFor(id, caret); if (el) restoreLabelCaret(el, caret); };
+  if (syncFocus) refocus(); else setTimeout(refocus, 30);
+}
+
+// Shift+Tab in the shortlist. Top-level rows already look top-level, so nothing happens
+// (the main list's outdent would move the task out of a parent the shortlist doesn't
+// show). A nested row moves out of its parent as usual; if that takes it outside every
+// starred task, it gets its own star and lands right after the row it came from, so it
+// stays in the shortlist instead of vanishing.
+function shortlistOutdent(id, syncFocus) {
+  const w = currentWeek(); if (!w) return;
+  if (isShortlistRoot(id)) return;
+  const parent = findParent(w.tasks, id);
+  if (!parent) return;
+  const rootId = shortlistRootIdOf(id);
+  const caret = captureLabelCaret(id);
+  const parentInfo = findListContaining(w.tasks, parent.id);
+  const childInfo = findListContaining(parent.children, id);
+  if (!parentInfo || !childInfo) return;
+  const [task] = parent.children.splice(childInfo.index, 1);
+  parentInfo.list.splice(parentInfo.index + 1, 0, task);
+  syncDoneFrom(w.tasks, parent.id);
+  syncParents(w.tasks, task.id);
+  if (!hasStarredAncestor(w, id)) {
+    task.shortlisted = true;
+    if (!w.shortlistOrder) w.shortlistOrder = [];
+    w.shortlistOrder = w.shortlistOrder.filter(x => x !== id);
+    const at = w.shortlistOrder.indexOf(rootId);
+    if (at === -1) w.shortlistOrder.push(id); else w.shortlistOrder.splice(at + 1, 0, id);
+  }
+  save();
+  renderChecklist();
+  updateProgress();
+  const refocus = () => { const el = labelElFor(id, caret); if (el) restoreLabelCaret(el, caret); };
+  if (syncFocus) refocus(); else setTimeout(refocus, 30);
+}
+
+// Up/Down between shortlist rows, in the order they're shown (same rules as the main list).
+function focusAdjacentShortlistLabel(currentId, direction) {
+  const labels = Array.from(document.querySelectorAll('#shortlist-items .shortlist-label'));
+  const idx = labels.findIndex(el => el.closest('.shortlist-item').dataset.id === currentId);
+  const target = idx === -1 ? null : labels[idx + direction];
+  if (!target) return;
+  target.focus();
+  const range = document.createRange();
+  if (direction === -1) { range.selectNodeContents(target); range.collapse(false); }
+  else { range.setStart(target, 0); range.collapse(true); }
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  target.closest('.shortlist-item-row').scrollIntoView({ block: 'nearest' });
 }
 
 // ─── KEYBOARD TASK NAVIGATION ────────────────────────────────────────────────
@@ -3028,6 +3246,7 @@ function indentTask(id, syncFocus) {
   prevSibling.children.push(task);
   // Auto-expand the new parent so the user sees the indented task land in it.
   prevSibling.collapsed = false;
+  prevSibling.shortlistCollapsed = false; // ...and in the shortlist, if it's shown there
   // Done states follow the new structure: the new parent gains a subtask and the old one loses one.
   if (oldParent) syncDoneFrom(w.tasks, oldParent.id);
   syncDoneFrom(w.tasks, prevSibling.id);
@@ -3366,6 +3585,11 @@ function holdLock(on) {
     if (e.pointerType !== 'touch' || !mq.matches) return;
     const l = labelOf(e.target);
     if (!l || l === document.activeElement || l.getAttribute('contenteditable') !== 'true') return;
+    // Keyboard already open on another task: leave this label editable so focus moves straight
+    // over. Making it non-editable here would drop focus, and Android would close the keyboard
+    // and reopen it a moment later (the visible dip and flicker).
+    const ae = document.activeElement;
+    if (ae && ae.classList && (ae.classList.contains('task-label') || ae.classList.contains('shortlist-label'))) return;
     pressed = l; pressAt = Date.now();
     l.setAttribute('data-ce-was', 'true');
     l.setAttribute('contenteditable', 'false');
@@ -3887,13 +4111,16 @@ function renderShortlistItems(tasks, container, isRoot) {
       <div class="shortlist-item-row">
         ${gripHtml}
         <div class="checkbox ${checkClass}" onclick="toggleDone('${t.id}')"></div>
-        <div class="shortlist-label" contenteditable="true" data-done="${t.done}" spellcheck="false"
-          oninput="updateLabel('${t.id}', this.textContent)"
-          onblur="updateLabel('${t.id}', this.textContent.trim(), true)"
-          onkeydown="handleShortlistLabelKeydown(event, '${t.id}')"
-        >${linkify(t.label)}</div>
+        <div class="task-label-wrap" onclick="wrapClickToFocus(event, this)">
+          <div class="shortlist-label" contenteditable="true" data-done="${t.done}" spellcheck="false"
+            oninput="updateLabel('${t.id}', this.textContent)"
+            onblur="updateLabel('${t.id}', this.textContent.trim(), true)"
+            onkeydown="handleShortlistLabelKeydown(event, '${t.id}')"
+          >${linkify(t.label)}</div>
+          ${t.note ? `<span class="note-indicator" onclick="event.stopPropagation(); toggleNote('${t.id}', true)" title="Has a note (click to toggle)">${icon('pencil', 13)}</span>` : ''}
+        </div>
         <div class="task-controls">
-          <button class="task-btn note-btn ${shortNoteOpen ? 'note-active' : ''}" onclick="toggleNote('${t.id}')" title="Toggle note">${icon('pencil', 13)}</button>
+          <button class="task-btn note-btn ${shortNoteOpen ? 'note-active' : ''}" onclick="toggleNote('${t.id}', true)" title="Toggle note">${icon('pencil', 13)}</button>
           <button class="task-btn" onclick="openTagModal('${t.id}')" title="Add tag">${icon('tag', 13)}</button>
           <button class="task-btn" onclick="setDue('${t.id}', event)" title="Set due date">${icon('calendar', 13)}</button>
           <button class="task-btn move-btn" onclick="openMoveModal('${t.id}')" title="Move to workspace" aria-haspopup="dialog">${icon('forward', 13)}</button>
@@ -3907,6 +4134,17 @@ function renderShortlistItems(tasks, container, isRoot) {
             <button class="delete-confirm-btn confirm" onclick="confirmDelete('${t.id}')" title="Confirm delete">${icon('check', 13)}</button>
           </div>
         ` : ''}
+      </div>
+      ${(t.tags && t.tags.length) || t.due ? `
+      <div class="task-meta">
+        ${(t.tags||[]).map(tag => `<span class="tag-pill" onclick="removeTag('${t.id}','${esc(tag)}')">${esc(tag)} <span class="remove-tag">×</span></span>`).join('')}
+        ${t.due ? `<span class="due-badge ${dueBadgeClass(t.due)}" onclick="setDue('${t.id}', event)" title="Click to edit">${formatDue(t.due)}</span>` : ''}
+      </div>` : ''}
+      <div class="task-note-area" style="${shortNoteOpen ? '' : 'display:none;'}">
+        <div class="task-note" contenteditable="true" data-placeholder="Add a note…" spellcheck="true"
+          oninput="updateNote('${t.id}', this.innerText)"
+          onblur="updateNote('${t.id}', this.innerText, true)"
+        >${linkify(t.note || '')}</div>
       </div>
     `;
     if (t.id === pendingDeleteId) li.classList.add('pending-delete');
