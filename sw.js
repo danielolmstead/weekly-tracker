@@ -1,6 +1,6 @@
 // This Week service worker
 // Bump CACHE_NAME any time you deploy a change so clients pick up the new files.
-const CACHE_NAME = 'this-week-v105';
+const CACHE_NAME = 'this-week-v106';
 
 const APP_SHELL = [
   './',

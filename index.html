@@ -372,6 +372,13 @@
   .kb-btn.kb-delete { color: var(--danger); justify-content: flex-end; padding-right: 12px; }
   #kb-bar { padding-right: 0; }
   .kb-spacer { flex: 1; }
+  /* Narrow phones (under 380px, e.g. 360px Androids): with every button showing (Timer and
+     Move included) the 44px buttons overflow the bar, so tighten them to 40px and the divider's margins. */
+  @media (max-width: 379px) {
+    .kb-btn { width: 40px; height: 40px; }
+    .kb-sep { margin: 0 3px; }
+    .kb-btn.kb-delete { padding-right: 10px; }
+  }
   /* Delete confirmation above the bar's trash button (positioned by script). */
   #kb-confirm { position: absolute; bottom: calc(100% + 6px); left: 0; display: flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); }
   #kb-confirm[hidden] { display: none; }
@@ -840,6 +847,85 @@
     .search-empty, .search-no-results { font-size: calc(16px * var(--fs, 1)); }
     mark.search-hl { padding: 0 1px; }
   }
+
+  /* ─── FOCUS TIMER ───────────────────────────────────────────────────────────
+     A centered dialog over the same light dim as Settings. Two faces:
+     setup (the task's name + a duration) and run (Samsung Clock-style ring
+     with the task names above it). While a timer is running the dialog can't be
+     dismissed by clicking outside it: it holds the app's focus until ended. */
+  .ft-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.15); z-index: 220; }
+  .ft-overlay.open { display: block; }
+  .ft-overlay.running { background: rgba(0,0,0,0.35); }
+  .ft-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 8px 20px 20px; display: none; z-index: 221; }
+  .ft-dialog.open { display: block; }
+  .ft-header { display: flex; align-items: center; justify-content: space-between; margin: 0 -14px 4px -10px; padding: 6px 6px 6px 10px; }
+  .ft-title { font-size: calc(14px * var(--fs, 1)); font-weight: 600; color: var(--text); display: inline-flex; align-items: center; gap: 8px; }
+  .ft-title svg { color: var(--accent-ink); }
+  .ft-section-label { font-size: calc(11.5px * var(--fs, 1)); font-weight: 700; color: var(--text2); text-transform: uppercase; letter-spacing: 0.6px; margin: 10px 0 8px; }
+
+  /* Setup: the task being timed, as the headline */
+  .ft-setup-task { text-align: center; font-size: calc(20px * var(--fs, 1)); font-weight: 600; color: var(--text); line-height: 1.3; overflow-wrap: anywhere; margin: 6px 0 18px; }
+  .ft-setup-crumb { display: block; font-size: calc(12px * var(--fs, 1)); font-weight: 400; color: var(--text3); margin-bottom: 4px; }
+  /* Setup: duration */
+  .ft-duration { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 4px 0 12px; }
+  .ft-step { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s; }
+  .ft-step:hover:not(:disabled) { background: var(--surface2); color: var(--text); }
+  .ft-step:disabled { opacity: 0.35; cursor: default; }
+  .ft-dur-value { min-width: 120px; display: inline-flex; align-items: baseline; justify-content: center; cursor: text; text-align: center; font-size: calc(44px * var(--fs, 1)); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -1px; line-height: 1; }
+  .ft-dur-input { width: 2.2ch; font: inherit; color: inherit; letter-spacing: inherit; text-align: center; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0; outline: none; transition: border-color 0.15s; }
+  .ft-dur-input:hover { border-bottom-color: var(--border2); }
+  .ft-dur-input:focus { border-bottom-color: var(--accent); }
+  .ft-dur-unit { font-size: calc(15px * var(--fs, 1)); font-weight: 500; color: var(--text2); letter-spacing: 0; margin-left: 4px; }
+  .ft-presets { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
+  .ft-preset { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text2); font-family: var(--font); font-size: calc(12.5px * var(--fs, 1)); font-weight: 500; cursor: pointer; font-variant-numeric: tabular-nums; transition: all 0.15s; }
+  .ft-preset:hover { background: var(--surface2); color: var(--text); }
+  .ft-preset.active { background: var(--accent-bg); border-color: var(--accent-ink); color: var(--accent-ink); }
+
+  /* Shared pill buttons (Samsung's Delete / Pause pair) */
+  .ft-actions { display: flex; gap: 12px; }
+  .ft-pill { flex: 1; height: 48px; border-radius: 999px; border: none; font-family: var(--font); font-size: calc(15px * var(--fs, 1)); font-weight: 600; cursor: pointer; transition: background 0.15s, opacity 0.15s; }
+  .ft-pill.secondary { background: var(--surface2); color: var(--text); }
+  .ft-pill.secondary:hover { background: var(--border); }
+  .ft-pill.primary { background: var(--accent); color: var(--on-accent, #fff); }
+  .ft-pill.primary:hover { background: var(--accent-hover); }
+  .ft-pill:disabled { opacity: 0.4; cursor: default; }
+
+  /* Run: task names are the headline, the ring sits under them */
+  .ft-working { text-align: center; margin: 6px 0 4px; }
+  .ft-working-label { font-size: calc(11.5px * var(--fs, 1)); font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 8px; }
+  .ft-tasks { list-style: none; display: grid; justify-content: center; justify-items: start; gap: 8px; }
+  .ft-task { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; text-align: left; }
+  .ft-task .checkbox { width: 20px; height: 20px; margin-top: 5px; }
+  .ft-task-name { font-size: calc(22px * var(--fs, 1)); font-weight: 600; color: var(--text); line-height: 1.3; overflow-wrap: anywhere; }
+  .ft-tasks.multi .ft-task-name { font-size: calc(18px * var(--fs, 1)); }
+  .ft-tasks.multi .ft-task .checkbox { margin-top: 3px; }
+  .ft-task.done .ft-task-name { color: var(--text3); text-decoration: line-through; }
+  .ft-ring-wrap { position: relative; width: 260px; height: 260px; max-width: 72vw; max-height: 72vw; margin: 18px auto 22px; }
+  .ft-ring { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+  .ft-ring-track { fill: none; stroke: var(--surface2); stroke-width: 10; }
+  .ft-ring-bar { fill: none; stroke: var(--accent); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset 0.25s linear; }
+  .ft-dialog.paused .ft-ring-bar { stroke: var(--text3); }
+  .ft-ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .ft-total { font-size: calc(15px * var(--fs, 1)); color: var(--text2); }
+  .ft-remaining { font-size: calc(60px * var(--fs, 1)); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -1.5px; line-height: 1; }
+  .ft-dialog.paused .ft-remaining { animation: ft-blink 1.4s ease-in-out infinite; }
+  @keyframes ft-blink { 50% { opacity: 0.35; } }
+  .ft-ends { font-size: calc(14px * var(--fs, 1)); color: var(--text2); display: inline-flex; align-items: center; gap: 6px; }
+  .ft-dialog.finished .ft-ring-bar { stroke: var(--accent); }
+  .ft-dialog.finished .ft-ring-wrap { animation: ft-pulse 1.6s ease-in-out infinite; }
+  @keyframes ft-pulse { 50% { transform: scale(1.03); } }
+  .ft-dialog.finished .ft-remaining { color: var(--accent-ink); font-size: calc(40px * var(--fs, 1)); letter-spacing: -0.5px; }
+  .ft-view[hidden], .ft-dialog .settings-close[hidden] { display: none; }
+
+  @media (max-width: 768px) {
+    .ft-dialog { width: 100%; }
+    .ft-title { font-size: calc(16px * var(--fs, 1)); }
+    .ft-setup-task { font-size: calc(22px * var(--fs, 1)); }
+    .ft-preset { font-size: calc(14px * var(--fs, 1)); padding: 8px 14px; }
+    .ft-pill { height: 52px; font-size: calc(16px * var(--fs, 1)); }
+    .ft-task-name { font-size: calc(24px * var(--fs, 1)); }
+  }
+
 </style>
 </head>
 <body>
@@ -919,7 +1005,7 @@
   <button class="settings-item" onclick="closeSettingsMenu(); document.getElementById('import-input').click()" title="Import data from a backup file"><span data-icon="upload" data-icon-size="14"></span> Import data</button>
   <div class="settings-sep"></div>
   <!-- Keep in step with CACHE_NAME in sw.js on every deploy (HANDOFF.md). -->
-  <div class="app-version" title="App version">v105</div>
+  <div class="app-version" title="App version">v106</div>
 </div>
 
 <div id="kb-bar" role="toolbar" aria-label="Task actions">
@@ -929,6 +1015,7 @@
   <button class="kb-btn" type="button" aria-label="Note" onclick="kbBarAction('note', event)"><span data-icon="pencil" data-icon-size="22"></span></button>
   <button class="kb-btn" type="button" aria-label="Due date" onclick="kbBarAction('due', event)"><span data-icon="calendar" data-icon-size="22"></span></button>
   <button class="kb-btn" type="button" aria-label="Tag" onclick="kbBarAction('tag', event)"><span data-icon="tag" data-icon-size="22"></span></button>
+  <button class="kb-btn" id="kb-timer" type="button" aria-label="Focus timer" onclick="kbBarAction('timer', event)" hidden><span data-icon="timer" data-icon-size="22"></span></button>
   <button class="kb-btn" id="kb-move" type="button" aria-label="Move to workspace" aria-haspopup="true" onclick="kbBarAction('move', event)" hidden><span data-icon="forward" data-icon-size="22"></span></button>
   <span class="kb-spacer"></span>
   <button class="kb-btn kb-delete" id="kb-delete" type="button" aria-label="Delete task" onclick="kbBarAction('delete', event)"><span data-icon="trash" data-icon-size="22"></span></button>
@@ -1051,6 +1138,49 @@
   </div>
 </div>
 
+<!-- Focus timer dialog: setup view (pick tasks + duration) and run view (ring countdown). -->
+<div class="ft-overlay" id="ft-overlay" onclick="ftOverlayClick()"></div>
+<div class="ft-dialog" id="ft-dialog" role="dialog" aria-modal="true" aria-labelledby="ft-title" onclick="event.stopPropagation()">
+  <div class="ft-header">
+    <div class="ft-title" id="ft-title"><span data-icon="timer" data-icon-size="16"></span> Focus timer</div>
+    <button class="settings-close" id="ft-close" onclick="ftClose()" title="Close" aria-label="Close focus timer"><span data-icon="x" data-icon-size="18"></span></button>
+  </div>
+  <div class="ft-view" id="ft-setup">
+    <div class="ft-setup-task" id="ft-setup-task"></div>
+    <div class="ft-duration">
+      <button class="ft-step" id="ft-minus" onclick="ftStep(-5)" aria-label="5 minutes less"><span data-icon="minus" data-icon-size="20"></span></button>
+      <label class="ft-dur-value" title="Tap to type minutes"><input id="ft-dur" class="ft-dur-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" aria-label="Minutes"
+        onfocus="this.select()" oninput="ftDurInput(this)" onblur="ftDurCommit(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"><span class="ft-dur-unit">min</span></label>
+      <button class="ft-step" id="ft-plus" onclick="ftStep(5)" aria-label="5 minutes more"><span data-icon="plus" data-icon-size="20"></span></button>
+    </div>
+    <div class="ft-presets" id="ft-presets"></div>
+    <div class="ft-actions">
+      <button class="ft-pill primary" id="ft-start" onclick="ftStart()">Start</button>
+    </div>
+  </div>
+  <div class="ft-view" id="ft-run" hidden>
+    <div class="ft-working">
+      <div class="ft-working-label">Working on</div>
+      <ul class="ft-tasks" id="ft-tasks"></ul>
+    </div>
+    <div class="ft-ring-wrap">
+      <svg class="ft-ring" viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="ft-ring-track" cx="100" cy="100" r="92"/>
+        <circle class="ft-ring-bar" id="ft-bar" cx="100" cy="100" r="92"/>
+      </svg>
+      <div class="ft-ring-center">
+        <div class="ft-total" id="ft-total">25 m</div>
+        <div class="ft-remaining" id="ft-remaining" role="timer" aria-live="off">25:00</div>
+        <div class="ft-ends" id="ft-ends"><span data-icon="bell" data-icon-size="14"></span> <span id="ft-ends-time"></span></div>
+      </div>
+    </div>
+    <div class="ft-actions">
+      <button class="ft-pill secondary" id="ft-left" onclick="ftLeftBtn()">End</button>
+      <button class="ft-pill primary" id="ft-right" onclick="ftRightBtn()">Pause</button>
+    </div>
+  </div>
+</div>
+
 <div id="drive-modal">
   <div class="drive-modal-box">
     <button class="modal-x" onclick="driveCloseModal()" title="Close" aria-label="Close"><span data-icon="x" data-icon-size="18"></span></button>
@@ -1108,6 +1238,9 @@ const ICON_PATHS = {
   star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   menu: '<path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/>',
+  timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+  minus: '<path d="M5 12h14"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   forward: '<path d="m15 17 5-5-5-5"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>'
 };
 function icon(name, size) {
@@ -2711,6 +2844,8 @@ function showMoveToast(text) {
     if (item.dataset.id !== taskId) closeConfirm();
     taskId = item.dataset.id;
     inShort = item.classList.contains('shortlist-item');
+    // The focus timer is a Today's Shortlist action (same as the desktop row button).
+    document.getElementById('kb-timer').hidden = !inShort;
     bar.classList.add('show');
     document.body.classList.add('kb-open');
     updateMoveButton();
@@ -2800,6 +2935,7 @@ function showMoveToast(text) {
       else openConfirm();
     }
     else if (action === 'move') openMoveModal(id);
+    else if (action === 'timer') openFocusTimer(id);
     else if (action === 'delete-cancel') closeConfirm();             // task, focus and keyboard stay as they were
     else if (action === 'delete-confirm') { closeConfirm(); confirmDelete(id); }
     if (action !== 'delete' && action !== 'delete-cancel') closeConfirm();
@@ -4123,6 +4259,7 @@ function renderShortlistItems(tasks, container, isRoot) {
           <button class="task-btn note-btn ${shortNoteOpen ? 'note-active' : ''}" onclick="toggleNote('${t.id}', true)" title="Toggle note">${icon('pencil', 13)}</button>
           <button class="task-btn" onclick="openTagModal('${t.id}')" title="Add tag">${icon('tag', 13)}</button>
           <button class="task-btn" onclick="setDue('${t.id}', event)" title="Set due date">${icon('calendar', 13)}</button>
+          ${t.done ? '' : `<button class="task-btn" onclick="openFocusTimer('${t.id}')" title="Focus timer">${icon('timer', 13)}</button>`}
           <button class="task-btn move-btn" onclick="openMoveModal('${t.id}')" title="Move to workspace" aria-haspopup="dialog">${icon('forward', 13)}</button>
           <button class="task-btn danger" onclick="deleteTask('${t.id}')" title="Delete task">${icon('trash', 13)}</button>
         </div>
@@ -4204,6 +4341,249 @@ function renderShortlist() {
   renderShortlistItems(roots, list, true);
   initShortlistSortable();
 }
+
+// ─── FOCUS TIMER ─────────────────────────────────────────────────────────────
+// Opened from a Today's Shortlist row: the timer button in the row's hover
+// actions on desktop, or the timer button in the keyboard action bar on phones. Modeled on
+// the Samsung Clock timer: a ring that drains, the time left in the middle, the
+// total above it and the end time below. The task names sit above the ring so
+// you always see what you're meant to be doing, and each can be checked off
+// right there.
+//
+// The timer counts against a fixed end time (not by ticking down a number), so
+// it stays accurate if the tab sleeps, and it's kept in localStorage
+// ('wt_focus') so a reload or app restart brings it back. It's device-local on
+// purpose: it isn't part of the synced data.
+const FT_PRESETS = [15, 30, 60];
+const FT_KEY = 'wt_focus';
+const FT_CIRC = 2 * Math.PI * 92;
+let ftSetup = { ids: [], minutes: 30 };
+let ft = null;        // { ids, labels, totalMs, endAt, pausedLeft, finished, weekId }
+let ftTick = null;
+let ftAudio = null;
+let ftBaseTitle = document.title;
+
+function ftLoadLastMinutes() {
+  try { const m = parseInt(localStorage.getItem('wt_focus_min'), 10); if (m >= 1 && m <= 180) return m; } catch (e) {}
+  return 30;
+}
+function ftPersist() {
+  try { if (ft) localStorage.setItem(FT_KEY, JSON.stringify(ft)); else localStorage.removeItem(FT_KEY); } catch (e) {}
+}
+function openFocusTimer(id) {
+  if (ft) { ftShow(); return; }   // a timer is already going: just bring it back up
+  const w = currentWeek();
+  const t = w && id && findTask(w.tasks, id);
+  if (!t) return;
+  closeSettingsMenu();
+  if (typeof closeSidebarMobile === 'function') closeSidebarMobile();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  ftSetup.minutes = ftLoadLastMinutes();
+  ftSetup.ids = [id];
+  ftRenderSetup();
+  ftShow();
+}
+function ftShow() {
+  document.getElementById('ft-overlay').classList.add('open');
+  document.getElementById('ft-dialog').classList.add('open');
+  ftSyncView();
+}
+function ftHide() {
+  document.getElementById('ft-overlay').classList.remove('open', 'running');
+  document.getElementById('ft-dialog').classList.remove('open');
+}
+function ftIsOpen() { return document.getElementById('ft-dialog').classList.contains('open'); }
+// Clicking the dim area closes setup, but never a running timer.
+function ftOverlayClick() { if (!ft) ftHide(); }
+function ftClose() { if (ft) ftEnd(); else ftHide(); }
+
+function ftRenderSetup() {
+  const w = currentWeek();
+  const t = w && findTask(w.tasks, ftSetup.ids[0]);
+  const anc = t ? shortlistAncestors(t.id) : [];
+  const crumb = anc.length ? `<span class="ft-setup-crumb">${crumbLabels(anc).join(' › ')}</span>` : '';
+  document.getElementById('ft-setup-task').innerHTML = crumb + esc(t ? (t.label || 'Untitled') : 'Untitled');
+  ftRenderDuration();
+}
+// The minutes figure is a text field with a number keypad (inputmode="numeric"):
+// digits only while typing, clamped to 1–180 when it loses focus or on Enter.
+function ftDurInput(el) {
+  const v = el.value.replace(/\D/g, '').slice(0, 3);
+  if (v !== el.value) el.value = v;
+  const m = parseInt(v, 10);
+  if (m >= 1) { ftSetup.minutes = Math.min(180, m); ftRenderDuration(true); }
+}
+function ftDurCommit(el) {
+  const m = parseInt(el.value, 10);
+  ftSetMinutes(m >= 1 ? m : ftSetup.minutes);
+}
+function ftRenderDuration(typing) {
+  const m = ftSetup.minutes;
+  const inp = document.getElementById('ft-dur');
+  if (!typing) inp.value = m;
+  inp.style.width = Math.max(1, String(typing ? inp.value || m : m).length) + 0.2 + 'ch';
+  document.getElementById('ft-minus').disabled = m <= 5;
+  document.getElementById('ft-plus').disabled = m >= 180;
+  document.getElementById('ft-presets').innerHTML = FT_PRESETS.map(p =>
+    `<button class="ft-preset ${p === m ? 'active' : ''}" onclick="ftSetMinutes(${p})">${p} min</button>`).join('');
+}
+function ftSetMinutes(m) { ftSetup.minutes = Math.max(1, Math.min(180, m)); ftRenderDuration(); }
+function ftStep(d) {
+  const m = ftSetup.minutes;
+  // Snap to the 5-minute grid first, so 12 → 15 / 10 rather than 17 / 7.
+  const next = d > 0 ? Math.floor(m / 5) * 5 + 5 : Math.ceil(m / 5) * 5 - 5;
+  ftSetMinutes(Math.max(5, next));
+}
+
+function ftStart() {
+  if (!ftSetup.ids.length) return;
+  const inp = document.getElementById('ft-dur');
+  if (document.activeElement === inp) ftDurCommit(inp);
+  const w = currentWeek();
+  const labels = {};
+  ftSetup.ids.forEach(id => { const t = w && findTask(w.tasks, id); labels[id] = t ? (t.label || 'Untitled') : 'Untitled'; });
+  const totalMs = ftSetup.minutes * 60000;
+  ft = { ids: ftSetup.ids.slice(), labels, totalMs, endAt: Date.now() + totalMs, pausedLeft: null, finished: false, weekId: w ? w.id : null };
+  try { localStorage.setItem('wt_focus_min', String(ftSetup.minutes)); } catch (e) {}
+  ftPrimeAudio();
+  ftPersist();
+  ftSyncView();
+}
+function ftLeft() {
+  if (!ft) return 0;
+  if (ft.pausedLeft != null) return ft.pausedLeft;
+  return Math.max(0, ft.endAt - Date.now());
+}
+function ftFmt(ms) {
+  const s = Math.ceil(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+function ftFmtTotal(ms) {
+  const m = Math.round(ms / 60000);
+  return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' m' : ''}` : `${m} m`;
+}
+function ftClock(ts) {
+  return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+}
+
+// Show whichever face fits the current state and (re)start the tick loop.
+function ftSyncView() {
+  const dlg = document.getElementById('ft-dialog');
+  const running = !!ft;
+  document.getElementById('ft-setup').hidden = running;
+  document.getElementById('ft-run').hidden = !running;
+  document.getElementById('ft-overlay').classList.toggle('running', running && ftIsOpen());
+  document.getElementById('ft-close').hidden = running;
+  clearInterval(ftTick); ftTick = null;
+  if (!running) { dlg.classList.remove('paused', 'finished'); document.title = ftBaseTitle; return; }
+  ftRenderTasks();
+  ftRender();
+  if (!ft.finished && ft.pausedLeft == null) ftTick = setInterval(ftRender, 250);
+}
+function ftRenderTasks() {
+  const w = currentWeek();
+  const ul = document.getElementById('ft-tasks');
+  ul.classList.toggle('multi', ft.ids.length > 1);
+  ul.innerHTML = ft.ids.map(id => {
+    const t = w && findTask(w.tasks, id);
+    const label = t ? (t.label || 'Untitled') : (ft.labels[id] || 'Untitled');
+    const done = !!(t && t.done);
+    return `<li class="ft-task ${done ? 'done' : ''}">
+      ${t ? `<span class="checkbox ${done ? 'checked' : ''}" role="checkbox" aria-checked="${done}" title="${done ? 'Mark not done' : 'Mark done'}" onclick="ftToggleDone('${id}')"></span>` : ''}
+      <span class="ft-task-name">${esc(label)}</span></li>`;
+  }).join('');
+}
+function ftToggleDone(id) { toggleDone(id); ftRenderTasks(); }
+function ftRender() {
+  if (!ft) return;
+  const dlg = document.getElementById('ft-dialog');
+  const left = ftLeft();
+  if (!ft.finished && left <= 0) { ftFinish(); return; }
+  const paused = ft.pausedLeft != null;
+  dlg.classList.toggle('paused', paused);
+  dlg.classList.toggle('finished', ft.finished);
+  const frac = ft.finished ? 1 : left / ft.totalMs;
+  const bar = document.getElementById('ft-bar');
+  bar.style.strokeDasharray = FT_CIRC;
+  bar.style.strokeDashoffset = FT_CIRC * (1 - frac);
+  document.getElementById('ft-total').textContent = ftFmtTotal(ft.totalMs);
+  document.getElementById('ft-remaining').textContent = ft.finished ? "Time's up" : ftFmt(left);
+  const ends = document.getElementById('ft-ends');
+  ends.style.visibility = paused || ft.finished ? 'hidden' : '';
+  document.getElementById('ft-ends-time').textContent = ftClock(ft.endAt);
+  document.getElementById('ft-left').textContent = ft.finished ? '+5 min' : 'End';
+  document.getElementById('ft-right').textContent = ft.finished ? 'Done' : (paused ? 'Resume' : 'Pause');
+  // Tab / taskbar title shows the countdown so it's visible from other windows.
+  const first = ft.labels[ft.ids[0]] || 'Focus';
+  document.title = ft.finished ? `Time's up · ${first}` : `${ftFmt(left)}${paused ? ' (paused)' : ''} · ${first}`;
+}
+function ftRightBtn() {
+  if (!ft) return;
+  if (ft.finished) { ftEnd(); return; }
+  if (ft.pausedLeft != null) { ft.endAt = Date.now() + ft.pausedLeft; ft.pausedLeft = null; }
+  else { ft.pausedLeft = Math.max(0, ft.endAt - Date.now()); }
+  ftPersist(); ftSyncView();
+}
+function ftLeftBtn() {
+  if (!ft) return;
+  if (ft.finished) {   // +5 min: keep going on the same tasks
+    ft.finished = false; ft.totalMs = 5 * 60000; ft.endAt = Date.now() + ft.totalMs; ft.pausedLeft = null;
+    ftPersist(); ftSyncView(); return;
+  }
+  ftEnd();
+}
+function ftEnd() {
+  ft = null; ftPersist();
+  clearInterval(ftTick); ftTick = null;
+  document.title = ftBaseTitle;
+  ftHide();
+  ftSyncView();
+}
+function ftFinish() {
+  ft.finished = true; ft.pausedLeft = null; ftPersist();
+  clearInterval(ftTick); ftTick = null;
+  if (!ftIsOpen()) ftShow();
+  ftRender();
+  ftChime();
+  try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
+}
+
+// A short three-note chime through Web Audio (no sound file to ship). The audio
+// context is created on the Start click, since browsers only allow sound that
+// was unlocked by a user gesture.
+function ftPrimeAudio() {
+  try {
+    if (!ftAudio) ftAudio = new (window.AudioContext || window.webkitAudioContext)();
+    if (ftAudio.state === 'suspended') ftAudio.resume();
+  } catch (e) { ftAudio = null; }
+}
+function ftChime() {
+  if (!ftAudio) return;
+  try {
+    const t0 = ftAudio.currentTime + 0.05;
+    [0, 0.35, 0.7, 1.4, 1.75, 2.1].forEach((dt, i) => {
+      const o = ftAudio.createOscillator(), g = ftAudio.createGain();
+      o.type = 'sine'; o.frequency.value = [880, 1108.7, 1318.5][i % 3];
+      g.gain.setValueAtTime(0.0001, t0 + dt);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.5);
+      o.connect(g).connect(ftAudio.destination);
+      o.start(t0 + dt); o.stop(t0 + dt + 0.55);
+    });
+  } catch (e) {}
+}
+
+// Escape closes setup; a running timer ignores it (End is the deliberate way out).
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && ftIsOpen() && !ft) ftHide();
+});
+// Bring back a timer that was running when the app was closed or reloaded.
+(function ftRestore() {
+  try { ft = JSON.parse(localStorage.getItem(FT_KEY) || 'null'); } catch (e) { ft = null; }
+  if (ft && ft.ids && ft.ids.length) ftShow(); else ft = null;
+})();
 
 // ─── KEY HANDLERS ─────────────────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
